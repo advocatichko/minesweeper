@@ -5,14 +5,14 @@ import { track } from './analytics';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
-type Cell = {
+export type Cell = {
   mine: boolean;
   revealed: boolean;
   flagged: boolean;
   count: number;
 };
 
-const LEVELS = {
+export const LEVELS = {
   easy:   { rows: 9,  cols: 9,  mines: 10 },
   medium: { rows: 16, cols: 16, mines: 40 },
   hard:   { rows: 16, cols: 30, mines: 99 },
@@ -24,7 +24,7 @@ type Theme      = 'system' | 'light' | 'dark';
 
 // ── Board helpers ──────────────────────────────────────────────────────────
 
-function createBoard(rows: number, cols: number, mines: number): Cell[][] {
+export function createBoard(rows: number, cols: number, mines: number): Cell[][] {
   const b: Cell[][] = Array.from({ length: rows }, () =>
     Array.from({ length: cols }, () => ({ mine: false, revealed: false, flagged: false, count: 0 }))
   );
@@ -98,7 +98,7 @@ export function createBoardSeeded(rows: number, cols: number, mines: number, see
   return b;
 }
 
-function revealCascade(board: Cell[][], r: number, c: number): void {
+export function revealCascade(board: Cell[][], r: number, c: number): void {
   const rows = board.length, cols = board[0].length;
   const stack: [number, number][] = [[r, c]];
   while (stack.length) {
@@ -116,9 +116,49 @@ function revealCascade(board: Cell[][], r: number, c: number): void {
   }
 }
 
-function checkWin(board: Cell[][]): boolean {
+export function checkWin(board: Cell[][]): boolean {
   for (const row of board) for (const c of row) if (!c.revealed && !c.mine) return false;
   return true;
+}
+
+/**
+ * Chord on a revealed numbered cell: if the adjacent flag count equals the
+ * cell's number, open every unflagged neighbour. Pure — never mutates `board`.
+ * Returns null when no chord applies; on a hit mine, all mines are revealed.
+ */
+export function chordReveal(
+  board: Cell[][],
+  r: number,
+  c: number
+): { board: Cell[][]; hitMine: boolean } | null {
+  const rows = board.length, cols = board[0].length;
+  const cell0 = board[r][c];
+  if (!cell0.revealed || cell0.mine || cell0.count === 0) return null;
+  let fc = 0;
+  for (let dr = -1; dr <= 1; dr++)
+    for (let dc = -1; dc <= 1; dc++) {
+      const nr = r + dr, nc = c + dc;
+      if (nr >= 0 && nr < rows && nc >= 0 && nc < cols && board[nr][nc].flagged) fc++;
+    }
+  if (fc !== cell0.count) return null;
+  const b = board.map(row => row.map(cl => ({ ...cl })));
+  for (let dr = -1; dr <= 1; dr++)
+    for (let dc = -1; dc <= 1; dc++) {
+      const nr = r + dr, nc = c + dc;
+      if (nr >= 0 && nr < rows && nc >= 0 && nc < cols) {
+        const nb = b[nr][nc];
+        if (!nb.revealed && !nb.flagged && nb.mine) {
+          b.forEach(row => row.forEach(cl => { if (cl.mine) cl.revealed = true; }));
+          return { board: b, hitMine: true };
+        }
+      }
+    }
+  for (let dr = -1; dr <= 1; dr++)
+    for (let dc = -1; dc <= 1; dc++) {
+      const nr = r + dr, nc = c + dc;
+      if (nr >= 0 && nr < rows && nc >= 0 && nc < cols) revealCascade(b, nr, nc);
+    }
+  return { board: b, hitMine: false };
 }
 
 // ── Sound ──────────────────────────────────────────────────────────────────
@@ -211,7 +251,7 @@ export default function Minesweeper() {
   const elapsedRef       = useRef(0);
   const streakUpdatedRef = useRef(false);
 
-  const { rows, cols, mines } = LEVELS[level];
+  const { cols, mines } = LEVELS[level];
 
   // ── Init from localStorage ─────────────────────────────────────────────
 
@@ -400,39 +440,16 @@ export default function Minesweeper() {
 
   const handleChord = useCallback((r: number, c: number) => {
     if (status === 'won' || status === 'lost') return;
-    const cell0 = board[r][c];
-    if (!cell0.revealed || cell0.mine || cell0.count === 0) return;
-    let fc = 0;
-    for (let dr = -1; dr <= 1; dr++)
-      for (let dc = -1; dc <= 1; dc++) {
-        const nr = r + dr, nc = c + dc;
-        if (nr >= 0 && nr < rows && nc >= 0 && nc < cols && board[nr][nc].flagged) fc++;
-      }
-    if (fc !== cell0.count) return;
-    const b = board.map(row => row.map(cl => ({ ...cl })));
-    let hitMine = false;
-    outer: for (let dr = -1; dr <= 1; dr++)
-      for (let dc = -1; dc <= 1; dc++) {
-        const nr = r + dr, nc = c + dc;
-        if (nr >= 0 && nr < rows && nc >= 0 && nc < cols) {
-          const nb = b[nr][nc];
-          if (!nb.revealed && !nb.flagged && nb.mine) { hitMine = true; break outer; }
-        }
-      }
-    if (hitMine) {
-      b.forEach(row => row.forEach(cl => { if (cl.mine) cl.revealed = true; }));
-      setBoard(b);
+    const result = chordReveal(board, r, c);
+    if (!result) return;
+    const b = result.board;
+    setBoard(b);
+    if (result.hitMine) {
       setStatus('lost');
       track('game_lose', { difficulty: level, time_seconds: elapsedRef.current, ts: Date.now() });
       if (soundOn) SFX.lose();
       return;
     }
-    for (let dr = -1; dr <= 1; dr++)
-      for (let dc = -1; dc <= 1; dc++) {
-        const nr = r + dr, nc = c + dc;
-        if (nr >= 0 && nr < rows && nc >= 0 && nc < cols) revealCascade(b, nr, nc);
-      }
-    setBoard(b);
     if (checkWin(b)) {
       setStatus('won');
       if (soundOn) SFX.win();
@@ -440,7 +457,7 @@ export default function Minesweeper() {
     } else {
       if (soundOn) SFX.reveal();
     }
-  }, [board, status, rows, cols, level, soundOn, recordWin]);
+  }, [board, status, level, soundOn, recordWin]);
 
   const reset = useCallback((lv: LevelName = level) => {
     if (touchTimerRef.current) { clearTimeout(touchTimerRef.current); touchTimerRef.current = null; }
