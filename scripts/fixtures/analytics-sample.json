@@ -1,0 +1,18 @@
+{
+  "since": "2026-01-01T00:00:00+00:00",
+  "until": "2026-01-08T00:00:00+00:00",
+  "this_week": {
+    "game_start": 1532,
+    "game_win": 301,
+    "game_lose": 410,
+    "premium_click": 12
+  },
+  "last_week": {
+    "game_start": 1240,
+    "game_win": 215,
+    "game_lose": 380,
+    "premium_click": 7
+  },
+  "dau_now": 212,
+  "dau_last": 180
+}

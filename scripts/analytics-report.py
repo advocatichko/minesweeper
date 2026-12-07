@@ -25,9 +25,16 @@ Scope reconciliation (see issue #36):
   only.
 
 Required environment variables:
-  VERCEL_API_TOKEN   — Vercel personal access token (Settings → Tokens)
-  VERCEL_TEAM_ID     — team slug or id (Settings → General)
-  VERCEL_PROJECT_ID  — the minesweeper project id (Settings → General)
+  VERCEL_API_TOKEN   — Vercel personal access token (Settings → Tokens).
+                       This is the ONLY variable that must be set by hand.
+
+Auto-discovered (see issue #58) — only needed as an override:
+  VERCEL_PROJECT_ID  — the minesweeper project id. If unset, read from
+                       `.vercel/project.json` (`projectId` field) in the
+                       repo root — the file `vercel link` already wrote.
+  VERCEL_TEAM_ID     — team slug or id. If unset, read from the same file
+                       (`orgId` field). An env var, when set, always wins
+                       over the file for that specific field.
 
 Optional:
   TELEGRAM_BOT_TOKEN — if set AND a run fails, post the error message to
@@ -36,10 +43,22 @@ Optional:
   TELEGRAM_CHAT_ID   — paired with the token above.
   DRY_RUN=1          — skip the HTTP call, print a synthetic sample report.
 
+CLI flags:
+  --self-test        — render the report from the committed fixture
+                       `scripts/fixtures/analytics-sample.json`. No network
+                       access, no credentials required. For local
+                       development / CI smoke-testing of the markdown
+                       shape only.
+
 Behaviour:
-- Missing required env vars → print a setup-instructions block to stdout
-  and exit 0. Cron delivers it once; the operator adds the secrets; the
-  next Monday's run produces a real report.
+- `.vercel/project.json` missing/unreadable AND no env override for the
+  field it would have supplied → print a one-line `SETUP NEEDED: ...`
+  reason naming the file, exit 3.
+- `VERCEL_API_TOKEN` missing → print a one-line `SETUP NEEDED:
+  VERCEL_API_TOKEN` message naming the token dashboard URL, exit **2**
+  (a distinct code so the weekly cron records a failure instead of `ok` —
+  see issue #58; previously this path printed a setup block and exited 0,
+  so 12 consecutive weekly runs reported `ok` while producing zero data).
 - API failure → print "ERROR: ..." with the HTTP status and body snippet,
   exit 1. Cron will surface this in Telegram.
 
@@ -79,6 +98,64 @@ LOCAL_TZ = timezone(timedelta(hours=3))  # FLE Daylight (UTC+03:00)
 # Report length budget (soft cap). The markdown renderer is permissive;
 # we trim proposals first if the body exceeds this.
 WORD_BUDGET = 500
+
+# `.vercel/project.json` lives at the repo root — one level up from this
+# script's directory (`scripts/`).
+VERCEL_PROJECT_JSON = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    ".vercel",
+    "project.json",
+)
+
+VERCEL_TOKEN_DASHBOARD_URL = "https://vercel.com/account/tokens"
+
+
+# ── Vercel project/team discovery (issue #58) ──────────────────────────────
+
+
+def _discover_vercel_identity(project_json_path: str = VERCEL_PROJECT_JSON
+                               ) -> tuple[str | None, str | None, str | None]:
+    """Resolve (project_id, team_id) for the Vercel API calls.
+
+    Env vars `VERCEL_PROJECT_ID` / `VERCEL_TEAM_ID` win over the file,
+    evaluated independently per field — e.g. an operator may override just
+    the team id while the project id still comes from the file.　Falls
+    back to the repo-root `.vercel/project.json` that `vercel link` /
+    `vercel deploy` already write (`projectId`, `orgId`).
+
+    Returns `(project_id, team_id, error)`. `error` is a one-line string
+    naming the problem when a field could not be resolved from either
+    source; otherwise `None`.
+    """
+    env_project = os.environ.get("VERCEL_PROJECT_ID")
+    env_team = os.environ.get("VERCEL_TEAM_ID")
+
+    file_project: str | None = None
+    file_team: str | None = None
+    file_error: str | None = None
+
+    if not (env_project and env_team):
+        try:
+            with open(project_json_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            file_project = data.get("projectId")
+            file_team = data.get("orgId")
+        except FileNotFoundError:
+            file_error = f"missing file: {project_json_path}"
+        except (OSError, ValueError) as e:
+            file_error = f"unreadable file {project_json_path}: {e}"
+
+    project = env_project or file_project
+    team = env_team or file_team
+
+    if not project or not team:
+        if file_error:
+            return None, None, file_error
+        return None, None, (
+            f"missing projectId/orgId: neither VERCEL_PROJECT_ID/VERCEL_TEAM_ID "
+            f"env vars nor {project_json_path} supplied them"
+        )
+    return project, team, None
 
 
 # ── Vercel API client ──────────────────────────────────────────────────────
@@ -319,20 +396,44 @@ Window: {since[:10]} → {until[:10]} (UTC). Compared against the prior 7 days.
     return body
 
 
-def render_setup_required() -> str:
-    """Markdown body when required env vars are missing."""
-    return """# Minesweeper Weekly PDLC Report — Setup Required
+def render_setup_required(reason: str) -> str:
+    """Markdown body when `.vercel/project.json` can't supply project/team."""
+    return f"""# Minesweeper Weekly PDLC Report — Setup Required
 
-The analytics cron fired, but Vercel API credentials are not configured. The
-script will produce a real report on the next run once the secrets are set.
+The analytics cron fired, but the Vercel project/team identity could not be
+resolved: {reason}
 
-## Add these to the cron job's environment (or the host's `.env`):
+## Fix
+
+`.vercel/project.json` is written by `vercel link` / `vercel deploy` and
+normally already contains `projectId` and `orgId` for this checkout — no
+env vars should be needed for these two. If the file is missing or
+unreadable, re-run `vercel link` from the repo root, or set the values
+explicitly as an override:
 
 ```
-VERCEL_API_TOKEN=<personal access token from https://vercel.com/dashboard/ → Settings → Tokens>
-VERCEL_TEAM_ID=<team slug or id from the same Settings page>
 VERCEL_PROJECT_ID=<the minesweeper project's id>
+VERCEL_TEAM_ID=<team slug or id from https://vercel.com/dashboard → Settings → General>
 ```
+
+Once resolved, this report will populate automatically next Monday at 09:00.
+"""
+
+
+def render_token_setup_required() -> str:
+    """Markdown body when `VERCEL_API_TOKEN` is not set."""
+    return f"""# Minesweeper Weekly PDLC Report — Setup Required
+
+SETUP NEEDED: VERCEL_API_TOKEN is not set.
+
+## Add it to the cron job's environment (or the host's `.env`)
+
+```
+VERCEL_API_TOKEN=<personal access token from {VERCEL_TOKEN_DASHBOARD_URL}>
+```
+
+The project id and team id no longer need to be set by hand — they are
+auto-discovered from `.vercel/project.json` in the repo root.
 
 Optional — only needed for error-notification delivery beyond the cron
 scheduler's stdout-to-Telegram path:
@@ -343,20 +444,21 @@ TELEGRAM_CHAT_ID=511325449
 DRY_RUN=1   # to test the markdown shape without hitting the API
 ```
 
-## Why these env vars
+## Why this var
 
 Vercel Web Analytics aggregates custom events (`game_start`, `game_win`,
 `game_lose`, `premium_click`) but does not expose them through a public
-read-only API without a token + project context. The script queries the
+read-only API without a token. The script queries the
 `/v1/query/web-analytics/events/aggregate` endpoint for the last 7 days of
 counts and `/v1/query/web-analytics/events/count` for the unique-visitor
 total (the closest the API offers to a DAU figure, privacy-safe).
 
-## Where to set them on Windows
+## Where to set it on Windows
 
-The `analytics-report-weekly` cron job is `no_agent=true`, so secrets must
-be visible to the cron runtime — `hermes cron create --env KEY=VALUE` for
-each var, or put them in `~/.hermes/.env` and source that before scheduling.
+The `analytics-report-weekly` cron job is `no_agent=true`, so the secret
+must be visible to the cron runtime — `hermes cron create --env
+VERCEL_API_TOKEN=...`, or put it in `~/.hermes/.env` and source that before
+scheduling.
 
 Once set, this report will populate automatically next Monday at 09:00.
 """
@@ -376,21 +478,49 @@ Body snippet (first 500 chars):
 The cron will surface this on the next run. If the error persists, check:
 
 1. `VERCEL_API_TOKEN` still has `web:read` scope.
-2. `VERCEL_PROJECT_ID` matches the live project (`prj_…` for the
-   `minesweeper-beta-six` deployment).
+2. The discovered `VERCEL_PROJECT_ID` matches the live project (`prj_…` for
+   the `minesweeper-beta-six` deployment) — check `.vercel/project.json`.
 3. Vercel API is up: https://vercel-status.com/
 """
+
+
+# ── Self-test (issue #58) ───────────────────────────────────────────────────
+
+
+def _run_self_test() -> int:
+    """Render the report from a committed fixture. No network, no creds."""
+    fixture_path = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "fixtures", "analytics-sample.json"
+    )
+    try:
+        with open(fixture_path, "r", encoding="utf-8") as f:
+            fixture = json.load(f)
+    except (OSError, ValueError) as e:
+        sys.stdout.write(f"SELF-TEST ERROR: cannot read fixture {fixture_path}: {e}\n")
+        return 1
+
+    this_week = fixture["this_week"]
+    last_week = fixture["last_week"]
+    since = fixture.get("since", "2026-01-01T00:00:00+00:00")
+    until = fixture.get("until", "2026-01-08T00:00:00+00:00")
+    dau_now = fixture.get("dau_now")
+    dau_last = fixture.get("dau_last")
+
+    metrics = compute_metrics(this_week, last_week)
+    last_metrics = compute_metrics(last_week, last_week)
+    sys.stdout.write(render_report(metrics, last_metrics, since, until,
+                                   dau_now=dau_now, dau_last=dau_last))
+    return 0
 
 
 # ── Entry point ───────────────────────────────────────────────────────────
 
 
 def main(argv: list[str]) -> int:
-    token = os.environ.get("VERCEL_API_TOKEN")
-    team = os.environ.get("VERCEL_TEAM_ID")
-    project = os.environ.get("VERCEL_PROJECT_ID")
-    dry_run = os.environ.get("DRY_RUN") == "1"
+    if "--self-test" in argv:
+        return _run_self_test()
 
+    dry_run = os.environ.get("DRY_RUN") == "1"
     if dry_run:
         # Synthetic sample so the markdown shape can be eyeballed without
         # hitting the API.
@@ -403,13 +533,17 @@ def main(argv: list[str]) -> int:
                                        dau_now=180, dau_last=140))
         return 0
 
-    missing = [n for n, v in (("VERCEL_API_TOKEN", token),
-                              ("VERCEL_TEAM_ID", team),
-                              ("VERCEL_PROJECT_ID", project)) if not v]
-    if missing:
-        sys.stdout.write(render_setup_required())
-        sys.stdout.write(f"\n<!-- missing: {', '.join(missing)} -->\n")
-        return 0
+    project, team, discover_err = _discover_vercel_identity()
+    if discover_err:
+        sys.stdout.write(render_setup_required(discover_err))
+        sys.stdout.write(f"\n<!-- missing: {discover_err} -->\n")
+        return 3
+
+    token = os.environ.get("VERCEL_API_TOKEN")
+    if not token:
+        sys.stdout.write(render_token_setup_required())
+        sys.stdout.write("\n<!-- missing: VERCEL_API_TOKEN -->\n")
+        return 2
 
     # Real run — fetch this week and last week for the trend column.
     since, until = _now_range()
@@ -438,3 +572,4 @@ def main(argv: list[str]) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main(sys.argv[1:]))
+
