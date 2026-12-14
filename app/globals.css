@@ -674,3 +674,151 @@ body {
   width: 100%;
   justify-content: center;
 }
+
+/* ── Roadmap card (#63) ─────────────────────────────────────────────────────
+   Compact card anchored under the 💡 button — NOT a full-board overlay
+   (no inset: 0). The board stays visible and playable beside/below it. */
+.ms-roadmap-anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.ms-roadmap-card {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  width: min(320px, calc(100vw - 16px));
+  max-width: 320px;
+  max-height: min(70vh, 480px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--ms-card-bg);
+  color: var(--ms-text);
+  border: 3px solid;
+  border-top-color: var(--ms-border-hi);
+  border-left-color: var(--ms-border-hi);
+  border-right-color: var(--ms-border-lo);
+  border-bottom-color: var(--ms-border-lo);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+  text-align: left;
+  white-space: normal;
+}
+
+.ms-roadmap-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ms-roadmap-title {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.3;
+  margin: 0;
+}
+
+.ms-roadmap-close {
+  font-size: 16px;
+  line-height: 1;
+  min-width: 32px;
+  min-height: 32px;
+  flex-shrink: 0;
+}
+
+.ms-roadmap-hint,
+.ms-roadmap-empty {
+  font-size: 12px;
+  color: var(--ms-text-muted);
+  margin: 0;
+}
+
+.ms-roadmap-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+}
+
+.ms-roadmap-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 0;
+  border-top: 1px solid var(--ms-border-lo);
+  min-width: 0;
+}
+
+.ms-roadmap-row:first-child {
+  border-top: none;
+  padding-top: 0;
+}
+
+.ms-roadmap-row-title {
+  font-size: 13px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.ms-roadmap-pitch {
+  font-size: 12px;
+  color: var(--ms-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ms-roadmap-row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ms-roadmap-vote-btn {
+  min-height: 32px;
+  font-size: 12px;
+}
+
+.ms-roadmap-vote-btn:disabled {
+  cursor: default;
+  filter: none;
+}
+
+.ms-roadmap-gh {
+  font-size: 12px;
+  text-decoration: underline;
+  padding: 6px 0;
+}
+
+.ms-roadmap-gh:focus-visible,
+.ms-roadmap-vote-btn:focus-visible,
+.ms-roadmap-close:focus-visible {
+  outline: 2px solid var(--ms-text);
+  outline-offset: 2px;
+}
+
+/* Narrow screens: the 💡 button can sit near the middle of a centered bar, so
+   a 320px card right-aligned to it would run off the left edge. Anchor to the
+   top bar instead and center the card under it, inside the viewport. */
+@media (max-width: 480px) {
+  .ms-bar:has(.ms-roadmap-card) {
+    position: relative;
+  }
+  .ms-roadmap-anchor {
+    position: static;
+  }
+  .ms-roadmap-card {
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    top: calc(100% + 4px);
+  }
+}

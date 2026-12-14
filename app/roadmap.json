@@ -1,0 +1,10 @@
+[
+  { "id": "shareable-urls", "title": "Shareable game URLs", "pitch": "Share a link to your exact board so friends can try it.", "issue_url": "https://github.com/advocatichko/minesweeper/issues/30", "status": "planned" },
+  { "id": "theme-skins", "title": "Theme skins", "pitch": "Pick a visual skin beyond classic gray.", "issue_url": "https://github.com/advocatichko/minesweeper/issues/31", "status": "planned" },
+  { "id": "first-click-safety", "title": "First-click safety", "pitch": "Guarantee your first click is never a mine.", "issue_url": "https://github.com/advocatichko/minesweeper/issues/32", "status": "planned" },
+  { "id": "visual-polish", "title": "Visual polish", "pitch": "Small animation and styling refinements across the board.", "issue_url": "https://github.com/advocatichko/minesweeper/issues/34", "status": "planned" },
+  { "id": "whats-new-overlay", "title": "What's New overlay", "pitch": "See a short changelog the first time a new version loads.", "issue_url": "https://github.com/advocatichko/minesweeper/issues/43", "status": "planned" },
+  { "id": "keyboard-navigation", "title": "Keyboard navigation", "pitch": "Play the whole board with just a keyboard.", "issue_url": "https://github.com/advocatichko/minesweeper/issues/48", "status": "planned" },
+  { "id": "stats-panel", "title": "Stats panel", "pitch": "See your personal win rate and best times at a glance.", "issue_url": "https://github.com/advocatichko/minesweeper/issues/49", "status": "planned" },
+  { "id": "win-time-benchmark", "title": "Win-time benchmark", "pitch": "Compare your solve time against a reference benchmark.", "issue_url": "https://github.com/advocatichko/minesweeper/issues/59", "status": "planned" }
+]
