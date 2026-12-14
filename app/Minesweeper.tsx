@@ -2,6 +2,7 @@
 
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { track } from './analytics';
+import roadmapData from './roadmap.json';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -177,6 +178,49 @@ function saveBest(lv: LevelName, secs: number): boolean {
   return false;
 }
 
+// ── Roadmap (static data, local-only voting) ──────────────────────────────
+
+type RoadmapItem = {
+  id: string;
+  title: string;
+  pitch: string;
+  issue_url: string;
+  status: 'planned' | 'building' | 'shipped';
+};
+
+const ROADMAP_KEY = 'ms_roadmap_votes';
+
+// The JSON is committed statically, but guard anyway so a malformed edit
+// renders "No candidates right now." instead of throwing.
+const ROADMAP: RoadmapItem[] = (Array.isArray(roadmapData) ? (roadmapData as unknown[]) : [])
+  .filter((r): r is RoadmapItem => {
+    if (!r || typeof r !== 'object') return false;
+    const o = r as Record<string, unknown>;
+    return typeof o.id === 'string' && typeof o.title === 'string'
+      && typeof o.pitch === 'string' && typeof o.issue_url === 'string';
+  });
+
+type RoadmapStore = { votes: Record<string, number>; lastVoted: string | null };
+
+function loadRoadmapStore(): RoadmapStore {
+  try {
+    const raw = localStorage.getItem(ROADMAP_KEY);
+    if (!raw) return { votes: {}, lastVoted: null };
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return { votes: {}, lastVoted: null };
+    const p = parsed as { votes?: unknown; lastVoted?: unknown };
+    const votes: Record<string, number> = {};
+    if (p.votes && typeof p.votes === 'object') {
+      for (const [k, v] of Object.entries(p.votes as Record<string, unknown>)) {
+        if (typeof v === 'number' && Number.isFinite(v) && v > 0) votes[k] = Math.floor(v);
+      }
+    }
+    return { votes, lastVoted: typeof p.lastVoted === 'string' ? p.lastVoted : null };
+  } catch {
+    return { votes: {}, lastVoted: null };
+  }
+}
+
 // Number colours for light / dark backgrounds
 const LIGHT_NUMS = ['', '#1976d2', '#388e3c', '#d32f2f', '#7b1fa2', '#ff8f00', '#0097a7', '#424242', '#616161'];
 const DARK_NUMS  = ['', '#64b5f6', '#81c784', '#ef9a9a', '#ce93d8', '#ffb74d', '#4dd0e1', '#e0e0e0', '#9e9e9e'];
@@ -198,6 +242,9 @@ export default function Minesweeper() {
   const [isDaily,     setIsDaily]     = useState(false);
   const [streak,      setStreak]      = useState(0);
   const [shareCopied, setShareCopied] = useState(false);
+  const [roadmapOpen, setRoadmapOpen] = useState(false);
+  const [votes,       setVotes]       = useState<Record<string, number>>({});
+  const [votedId,     setVotedId]     = useState<string | null>(null);
   const [cellSize,    setCellSize]    = useState(() => {
     if (typeof window === 'undefined') return 32;
     const { cols } = LEVELS.easy;
@@ -228,6 +275,22 @@ export default function Minesweeper() {
     setBestTimes(bt);
     const str = localStorage.getItem('ms_daily_streak');
     if (str !== null) setStreak(parseInt(str, 10));
+    const rm = loadRoadmapStore();
+    setVotes(rm.votes);
+    setVotedId(rm.lastVoted);
+  }, []);
+
+  // ── Roadmap voting (localStorage only, no network) ─────────────────────
+
+  const voteFor = useCallback((id: string) => {
+    setVotes(prev => {
+      const next = { ...prev, [id]: (prev[id] ?? 0) + 1 };
+      try {
+        localStorage.setItem(ROADMAP_KEY, JSON.stringify({ votes: next, lastVoted: id }));
+      } catch { /* storage full / disabled — vote still shows for this session */ }
+      return next;
+    });
+    setVotedId(id);
   }, []);
 
   // ── Theme ──────────────────────────────────────────────────────────────
@@ -533,6 +596,68 @@ export default function Minesweeper() {
             title="Premium"
             aria-label="Premium"
           >💎</button>
+          <div className="ms-roadmap-anchor">
+            <button
+              className={`ms-btn ms-icon-btn${roadmapOpen ? ' ms-btn-sel' : ''}`}
+              onClick={() => setRoadmapOpen(o => !o)}
+              title="Roadmap"
+              aria-label="Roadmap"
+              aria-expanded={roadmapOpen}
+              aria-controls="ms-roadmap-card"
+            >💡</button>
+            {roadmapOpen && (
+              <div
+                id="ms-roadmap-card"
+                className="ms-roadmap-card"
+                role="dialog"
+                aria-label="Roadmap — vote on what's next"
+              >
+                <div className="ms-roadmap-head">
+                  <h2 className="ms-roadmap-title">Roadmap — vote on what&apos;s next</h2>
+                  <button
+                    className="ms-btn ms-roadmap-close"
+                    onClick={() => setRoadmapOpen(false)}
+                    title="Close"
+                    aria-label="Close roadmap"
+                  >×</button>
+                </div>
+                <p className="ms-roadmap-hint">Tap 👍 here, or react 👍 on the GitHub issue.</p>
+                {ROADMAP.length === 0 ? (
+                  <p className="ms-roadmap-empty">No candidates right now.</p>
+                ) : (
+                  <ul className="ms-roadmap-list">
+                    {ROADMAP.map(item => {
+                      const count = votes[item.id] ?? 0;
+                      const voted = votedId === item.id;
+                      return (
+                        <li key={item.id} className="ms-roadmap-row" data-roadmap-id={item.id}>
+                          <div className="ms-roadmap-row-title">{item.title}</div>
+                          <div className="ms-roadmap-pitch" title={item.pitch}>{item.pitch}</div>
+                          <div className="ms-roadmap-row-actions">
+                            <button
+                              className={`ms-btn ms-roadmap-vote-btn${voted ? ' ms-btn-sel' : ''}`}
+                              onClick={() => voteFor(item.id)}
+                              disabled={voted}
+                              aria-pressed={voted}
+                              aria-label={`Vote for ${item.title}`}
+                            >
+                              {voted ? '✅' : '👍'} {count > 0 ? count : 'I want this'}
+                            </button>
+                            <a
+                              className="ms-roadmap-gh"
+                              href={item.issue_url}
+                              target="_blank"
+                              rel="noreferrer"
+                            >Vote on GitHub →</a>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
