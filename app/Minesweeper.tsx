@@ -3,6 +3,14 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { track } from './analytics';
 
+type FeedbackReason = 'too_easy' | 'just_right' | 'too_hard' | 'bug';
+const FEEDBACK_REASONS: { value: FeedbackReason; label: string }[] = [
+  { value: 'too_easy',   label: 'Too easy' },
+  { value: 'just_right', label: 'Just right' },
+  { value: 'too_hard',   label: 'Too hard' },
+  { value: 'bug',        label: 'Bug' },
+];
+
 // ── Types ──────────────────────────────────────────────────────────────────
 
 type Cell = {
@@ -198,6 +206,10 @@ export default function Minesweeper() {
   const [isDaily,     setIsDaily]     = useState(false);
   const [streak,      setStreak]      = useState(0);
   const [shareCopied, setShareCopied] = useState(false);
+  const [feedbackOpen,      setFeedbackOpen]      = useState(false);
+  const [feedbackReason,    setFeedbackReason]    = useState<FeedbackReason | undefined>(undefined);
+  const [feedbackSubmitted, setFeedbackSubmitted] = useState<'up' | 'down' | null>(null);
+  const feedbackRef = useRef<HTMLDivElement | null>(null);
   const [cellSize,    setCellSize]    = useState(() => {
     if (typeof window === 'undefined') return 32;
     const { cols } = LEVELS.easy;
@@ -229,6 +241,36 @@ export default function Minesweeper() {
     const str = localStorage.getItem('ms_daily_streak');
     if (str !== null) setStreak(parseInt(str, 10));
   }, []);
+
+  // ── Feedback popover: close on outside click / Escape (no backdrop) ──
+
+  const closeFeedback = useCallback(() => {
+    setFeedbackOpen(false);
+    setFeedbackReason(undefined);
+    setFeedbackSubmitted(null);
+  }, []);
+
+  useEffect(() => {
+    if (!feedbackOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (feedbackRef.current && !feedbackRef.current.contains(e.target as Node)) closeFeedback();
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeFeedback(); };
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [feedbackOpen, closeFeedback]);
+
+  const submitFeedback = (rating: 'up' | 'down') => {
+    if (feedbackSubmitted) return;
+    setFeedbackSubmitted(rating);
+    track('player_feedback', feedbackReason
+      ? { rating, reason: feedbackReason, ts: Date.now() }
+      : { rating, ts: Date.now() });
+  };
 
   // ── Theme ──────────────────────────────────────────────────────────────
 
@@ -533,6 +575,41 @@ export default function Minesweeper() {
             title="Premium"
             aria-label="Premium"
           >💎</button>
+          <div className="ms-feedback-wrap" ref={feedbackRef}>
+            <button
+              className={`ms-btn ms-icon-btn${feedbackOpen ? ' ms-btn-sel' : ''}`}
+              onClick={() => (feedbackOpen ? closeFeedback() : setFeedbackOpen(true))}
+              title="Feedback"
+              aria-label="Feedback"
+              aria-expanded={feedbackOpen}
+              aria-haspopup="dialog"
+            >💬</button>
+            {feedbackOpen && (
+              <div className="ms-feedback-pop" role="dialog" aria-label="Rate this game">
+                {feedbackSubmitted ? (
+                  <p className="ms-feedback-thanks" role="status">Thanks! 🙏</p>
+                ) : (
+                  <>
+                    <p className="ms-feedback-title">How was this game?</p>
+                    <div className="ms-feedback-rating-row">
+                      <button className="ms-btn ms-feedback-rating-btn" onClick={() => submitFeedback('up')} aria-label="Thumbs up">👍</button>
+                      <button className="ms-btn ms-feedback-rating-btn" onClick={() => submitFeedback('down')} aria-label="Thumbs down">👎</button>
+                    </div>
+                    <div className="ms-feedback-chips" role="group" aria-label="Optional reason">
+                      {FEEDBACK_REASONS.map(r => (
+                        <button
+                          key={r.value}
+                          className={`ms-btn ms-feedback-chip${feedbackReason === r.value ? ' ms-btn-sel' : ''}`}
+                          aria-pressed={feedbackReason === r.value}
+                          onClick={() => setFeedbackReason(cur => (cur === r.value ? undefined : r.value))}
+                        >{r.label}</button>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
