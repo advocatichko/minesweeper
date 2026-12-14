@@ -21,7 +21,8 @@ export type AnalyticsEventName =
   | "game_lose"
   | "premium_click"
   | "daily_start"
-  | "daily_share";
+  | "daily_share"
+  | "player_feedback";
 
 // ── Allowed prop shapes per event ───────────────────────────────────────
 //
@@ -37,6 +38,7 @@ export type AnalyticsEventProps = {
   premium_click: { ts: number };
   daily_start: { date: string; ts: number };
   daily_share: { date: string; method: "share" | "clipboard"; ts: number };
+  player_feedback: { rating: "up" | "down"; reason?: "too_easy" | "just_right" | "too_hard" | "bug"; ts: number };
 };
 
 // ── Public helper ───────────────────────────────────────────────────────
