@@ -674,3 +674,59 @@ body {
   width: 100%;
   justify-content: center;
 }
+
+/* ── First-play coach mark ───────────────────────────────────────────────
+   Reuses .ms-overlay / .ms-overlay-card (compact, board-scoped, non-full-
+   screen); these rules only extend sizing/content for the coach variant,
+   never re-declare the base selectors above. */
+.ms-coach-card {
+  max-width: min(300px, 92%);
+  gap: 10px;
+}
+
+.ms-coach-diagram {
+  display: flex;
+  flex-direction: row;
+  gap: 14px;
+  justify-content: center;
+}
+
+.ms-coach-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.ms-coach-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  font-size: 15px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.ms-coach-step-label {
+  font-family: var(--font-geist-mono), "Courier New", monospace;
+  font-size: 9px;
+  color: var(--ms-text-muted);
+  white-space: nowrap;
+}
+
+.ms-coach-lines {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+}
+
+.ms-coach-lines li {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--ms-text);
+}

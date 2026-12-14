@@ -198,6 +198,7 @@ export default function Minesweeper() {
   const [isDaily,     setIsDaily]     = useState(false);
   const [streak,      setStreak]      = useState(0);
   const [shareCopied, setShareCopied] = useState(false);
+  const [showCoachMark, setShowCoachMark] = useState(false);
   const [cellSize,    setCellSize]    = useState(() => {
     if (typeof window === 'undefined') return 32;
     const { cols } = LEVELS.easy;
@@ -228,6 +229,17 @@ export default function Minesweeper() {
     setBestTimes(bt);
     const str = localStorage.getItem('ms_daily_streak');
     if (str !== null) setStreak(parseInt(str, 10));
+    // First-play coach mark: show only when the player has never dismissed
+    // it before. This is the ONLY place that reads ms_seen_hints.
+    if (!localStorage.getItem('ms_seen_hints')) setShowCoachMark(true);
+  }, []);
+
+  // ── First-play coach mark dismissal ────────────────────────────────────
+  // Dismissing never starts, ends, or alters the current game — it only
+  // persists the "seen" flag so the overlay never shows again.
+  const dismissCoachMark = useCallback(() => {
+    localStorage.setItem('ms_seen_hints', '1');
+    setShowCoachMark(false);
   }, []);
 
   // ── Theme ──────────────────────────────────────────────────────────────
@@ -602,6 +614,46 @@ export default function Minesweeper() {
             ))
           )}
         </div>
+
+        {/* ── First-play coach mark ──────────────────────────────────────
+             One-time overlay (ms_seen_hints flag), never over the daily
+             challenge or the win/loss overlay. Uses the existing compact
+             overlay pattern so the board stays visible behind it. */}
+        {showCoachMark && !isDaily && status !== 'won' && status !== 'lost' && (
+          <div
+            className="ms-overlay ms-coach-overlay"
+            role="dialog"
+            aria-modal="true"
+            aria-label="How to play"
+            onClick={e => { if (e.target === e.currentTarget) dismissCoachMark(); }}
+          >
+            <div className="ms-overlay-card ms-coach-card">
+              <p className="ms-overlay-title">How to Play</p>
+              <div className="ms-coach-diagram" aria-hidden="true">
+                <div className="ms-coach-step">
+                  <span className="ms-cell ms-open ms-coach-cell" style={{ color: '#1976d2' }}>1</span>
+                  <span className="ms-coach-step-label">count</span>
+                </div>
+                <div className="ms-coach-step">
+                  <span className="ms-cell ms-hidden ms-coach-cell">🚩</span>
+                  <span className="ms-coach-step-label">right-click</span>
+                </div>
+                <div className="ms-coach-step">
+                  <span className="ms-cell ms-open ms-coach-cell" style={{ color: '#388e3c' }}>2</span>
+                  <span className="ms-coach-step-label">dbl-click</span>
+                </div>
+              </div>
+              <ul className="ms-coach-lines">
+                <li>A number is how many mines touch that cell.</li>
+                <li>Right-click (long-press) a cell to flag a suspected mine.</li>
+                <li>Double-click a number to open its neighbors once flags match (chord).</li>
+              </ul>
+              <button className="ms-btn ms-play-again" onClick={dismissCoachMark}>
+                Got it
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* ── Game-over overlay ── */}
         {(status === 'won' || status === 'lost') && (() => {
