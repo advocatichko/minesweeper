@@ -27,8 +27,8 @@ export type AnalyticsEventName =
 //
 // `ts` is a client-side numeric timestamp (Date.now()). `time_seconds` is the
 // already-running in-game timer and never alters game logic. `difficulty` is
-// one of the literal `LevelName`s. No other fields are permitted.
-type Difficulty = "easy" | "medium" | "hard";
+// one of the literal `BoardLevel`s. No other fields are permitted.
+type Difficulty = "easy" | "medium" | "hard" | "custom";
 
 export type AnalyticsEventProps = {
   game_start: { difficulty: Difficulty; ts: number };

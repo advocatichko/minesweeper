@@ -19,8 +19,14 @@ const LEVELS = {
 } as const;
 
 type LevelName  = keyof typeof LEVELS;
+type BoardLevel = LevelName | 'custom';
+type CustomConfig = { rows: number; cols: number; mines: number };
 type GameStatus = 'idle' | 'playing' | 'won' | 'lost';
 type Theme      = 'system' | 'light' | 'dark';
+
+// Custom board picker limits; mines are capped at 40% of the area.
+const CUSTOM_ROWS_MIN = 9, CUSTOM_ROWS_MAX = 24;
+const CUSTOM_COLS_MIN = 9, CUSTOM_COLS_MAX = 30;
 
 // ── Board helpers ──────────────────────────────────────────────────────────
 
@@ -33,6 +39,32 @@ function createBoard(rows: number, cols: number, mines: number): Cell[][] {
     const r = Math.floor(Math.random() * rows);
     const c = Math.floor(Math.random() * cols);
     if (!b[r][c].mine) { b[r][c].mine = true; placed++; }
+  }
+  for (let r = 0; r < rows; r++)
+    for (let c = 0; c < cols; c++) {
+      if (b[r][c].mine) continue;
+      let n = 0;
+      for (let dr = -1; dr <= 1; dr++)
+        for (let dc = -1; dc <= 1; dc++) {
+          const nr = r + dr, nc = c + dc;
+          if (nr >= 0 && nr < rows && nc >= 0 && nc < cols && b[nr][nc].mine) n++;
+        }
+      b[r][c].count = n;
+    }
+  return b;
+}
+
+// Same as createBoard, but never places a mine on (safeR, safeC).
+function createBoardSafe(rows: number, cols: number, mines: number, safeR: number, safeC: number): Cell[][] {
+  const b: Cell[][] = Array.from({ length: rows }, () =>
+    Array.from({ length: cols }, () => ({ mine: false, revealed: false, flagged: false, count: 0 }))
+  );
+  let placed = 0;
+  while (placed < mines) {
+    const r = Math.floor(Math.random() * rows);
+    const c = Math.floor(Math.random() * cols);
+    if ((r === safeR && c === safeC) || b[r][c].mine) continue;
+    b[r][c].mine = true; placed++;
   }
   for (let r = 0; r < rows; r++)
     for (let c = 0; c < cols; c++) {
@@ -165,13 +197,25 @@ const SFX = {
 const fmtTime = (s: number) =>
   `${Math.floor(s / 60)}:${(s % 60).toString().padStart(2, '0')}`;
 
-function loadBest(lv: LevelName): number | null {
+const clamp = (v: number, lo: number, hi: number) =>
+  Math.min(hi, Math.max(lo, Math.floor(v) || lo));
+
+const maxMines = (rows: number, cols: number) => Math.max(1, Math.floor(rows * cols * 0.4));
+
+function clampCustom(cfg: CustomConfig): CustomConfig {
+  const rows = clamp(cfg.rows, CUSTOM_ROWS_MIN, CUSTOM_ROWS_MAX);
+  const cols = clamp(cfg.cols, CUSTOM_COLS_MIN, CUSTOM_COLS_MAX);
+  return { rows, cols, mines: clamp(cfg.mines, 1, maxMines(rows, cols)) };
+}
+
+// Keys: ms_best_easy, ms_best_medium, ms_best_hard, ms_best_custom
+function loadBest(lv: BoardLevel): number | null {
   if (typeof window === 'undefined') return null;
   const v = localStorage.getItem(`ms_best_${lv}`);
   return v !== null ? parseInt(v, 10) : null;
 }
 
-function saveBest(lv: LevelName, secs: number): boolean {
+function saveBest(lv: BoardLevel, secs: number): boolean {
   const cur = loadBest(lv);
   if (cur === null || secs < cur) { localStorage.setItem(`ms_best_${lv}`, String(secs)); return true; }
   return false;
@@ -184,8 +228,11 @@ const DARK_NUMS  = ['', '#64b5f6', '#81c784', '#ef9a9a', '#ce93d8', '#ffb74d', '
 // ── Component ──────────────────────────────────────────────────────────────
 
 export default function Minesweeper() {
-  const [level,       setLevel]       = useState<LevelName>('easy');
+  const [level,       setLevel]       = useState<BoardLevel>('easy');
   const [board,       setBoard]       = useState<Cell[][]>(() => createBoard(9, 9, 10));
+  const [customCfg,   setCustomCfg]   = useState<CustomConfig>({ rows: 9, cols: 9, mines: 10 });
+  const [draftCfg,    setDraftCfg]    = useState<CustomConfig>(customCfg);
+  const [customPickerOpen, setCustomPickerOpen] = useState(false);
   const [status,      setStatus]      = useState<GameStatus>('idle');
   const [flags,       setFlags]       = useState(0);
   const [elapsed,     setElapsed]     = useState(0);
@@ -193,7 +240,7 @@ export default function Minesweeper() {
   const [theme,       setTheme]       = useState<Theme>('system');
   const [soundOn,     setSoundOn]     = useState(true);
   const [isDark,      setIsDark]      = useState(false);
-  const [bestTimes,   setBestTimes]   = useState<Partial<Record<LevelName, number>>>({});
+  const [bestTimes,   setBestTimes]   = useState<Partial<Record<BoardLevel, number>>>({});
   const [isNewBest,   setIsNewBest]   = useState(false);
   const [isDaily,     setIsDaily]     = useState(false);
   const [streak,      setStreak]      = useState(0);
@@ -211,7 +258,7 @@ export default function Minesweeper() {
   const elapsedRef       = useRef(0);
   const streakUpdatedRef = useRef(false);
 
-  const { rows, cols, mines } = LEVELS[level];
+  const { rows, cols, mines } = level === 'custom' ? customCfg : LEVELS[level];
 
   // ── Init from localStorage ─────────────────────────────────────────────
 
@@ -220,11 +267,13 @@ export default function Minesweeper() {
     if (t) setTheme(t);
     const snd = localStorage.getItem('ms_sound');
     if (snd !== null) setSoundOn(snd === 'on');
-    const bt: Partial<Record<LevelName, number>> = {};
+    const bt: Partial<Record<BoardLevel, number>> = {};
     for (const lv of Object.keys(LEVELS) as LevelName[]) {
       const v = loadBest(lv);
       if (v !== null) bt[lv] = v;
     }
+    const customBest = loadBest('custom');
+    if (customBest !== null) bt.custom = customBest;
     setBestTimes(bt);
     const str = localStorage.getItem('ms_daily_streak');
     if (str !== null) setStreak(parseInt(str, 10));
@@ -294,7 +343,7 @@ export default function Minesweeper() {
 
   // ── Record win ─────────────────────────────────────────────────────────
 
-  const recordWin = useCallback((lv: LevelName) => {
+  const recordWin = useCallback((lv: BoardLevel) => {
     const t = elapsedRef.current;
     const isNew = saveBest(lv, t);
     setIsNewBest(isNew);
@@ -374,10 +423,18 @@ export default function Minesweeper() {
 
   const handleCell = useCallback((r: number, c: number) => {
     if (status === 'won' || status === 'lost') return;
+    // First click of a custom game: re-deal the mines away from this cell.
+    // Built outside the updater so a re-run of the updater sees the same board.
+    const safe = level === 'custom' && status === 'idle'
+      ? createBoardSafe(rows, cols, mines, r, c)
+      : null;
     setBoard(prev => {
       const cell0 = prev[r][c];
       if (cell0.flagged || cell0.revealed) return prev;
-      const b = prev.map(row => row.map(cl => ({ ...cl })));
+      // Keep flags placed before the first click, so the flag counter stays right.
+      const b = safe
+        ? safe.map((row, y) => row.map((cl, x) => ({ ...cl, flagged: prev[y][x].flagged })))
+        : prev.map(row => row.map(cl => ({ ...cl })));
       if (b[r][c].mine) {
         b.forEach(row => row.forEach(cl => { if (cl.mine) cl.revealed = true; }));
         setStatus('lost');
@@ -396,7 +453,7 @@ export default function Minesweeper() {
       }
       return b;
     });
-  }, [status, level, soundOn, recordWin]);
+  }, [status, level, rows, cols, mines, soundOn, recordWin]);
 
   const handleChord = useCallback((r: number, c: number) => {
     if (status === 'won' || status === 'lost') return;
@@ -442,10 +499,10 @@ export default function Minesweeper() {
     }
   }, [board, status, rows, cols, level, soundOn, recordWin]);
 
-  const reset = useCallback((lv: LevelName = level) => {
+  const reset = useCallback((lv: BoardLevel = level) => {
     if (touchTimerRef.current) { clearTimeout(touchTimerRef.current); touchTimerRef.current = null; }
     longPressed.current = false;
-    const { rows: r, cols: c, mines: m } = LEVELS[lv];
+    const { rows: r, cols: c, mines: m } = lv === 'custom' ? customCfg : LEVELS[lv];
     setBoard(createBoard(r, c, m));
     setStatus('idle');
     setFlags(0);
@@ -453,7 +510,24 @@ export default function Minesweeper() {
     setIsNewBest(false);
     setShareCopied(false);
     track('game_start', { difficulty: lv, ts: Date.now() });
-  }, [level]);
+  }, [level, customCfg]);
+
+  // ── Start custom game ──────────────────────────────────────────────────
+
+  const startCustom = useCallback((cfg: CustomConfig) => {
+    if (touchTimerRef.current) { clearTimeout(touchTimerRef.current); touchTimerRef.current = null; }
+    longPressed.current = false;
+    setCustomCfg(cfg);
+    setBoard(createBoard(cfg.rows, cfg.cols, cfg.mines));
+    setStatus('idle');
+    setFlags(0);
+    setLevel('custom');
+    setIsDaily(false);
+    setIsNewBest(false);
+    setShareCopied(false);
+    setCustomPickerOpen(false);
+    track('game_start', { difficulty: 'custom', ts: Date.now() });
+  }, []);
 
   // ── Touch: long-press to flag ──────────────────────────────────────────
 
@@ -488,6 +562,15 @@ export default function Minesweeper() {
 
   const numColors = isDark ? DARK_NUMS : LIGHT_NUMS;
   const best = bestTimes[level];
+  // The draft holds raw input while typing; everything shown or started is clamped.
+  const validDraft = clampCustom(draftCfg);
+  const maxMinesForDraft = maxMines(validDraft.rows, validDraft.cols);
+  const densityPct = Math.round((validDraft.mines / (validDraft.rows * validDraft.cols)) * 100);
+  const pickerFields = [
+    { key: 'rows',  label: 'Rows',  min: CUSTOM_ROWS_MIN, max: CUSTOM_ROWS_MAX },
+    { key: 'cols',  label: 'Cols',  min: CUSTOM_COLS_MIN, max: CUSTOM_COLS_MAX },
+    { key: 'mines', label: 'Mines', min: 1,               max: maxMinesForDraft },
+  ] as const;
   const fontSize = Math.max(7, Math.floor(cellSize * 0.56));
 
   return (
@@ -545,11 +628,18 @@ export default function Minesweeper() {
               <button
                 key={lv}
                 className={`ms-btn${lv === level ? ' ms-btn-sel' : ''}`}
-                onClick={() => { reset(lv); setIsDaily(false); }}
+                onClick={() => { reset(lv); setIsDaily(false); setCustomPickerOpen(false); }}
               >
                 {lv[0].toUpperCase() + lv.slice(1)}
               </button>
             ))}
+            <button
+              className={`ms-btn${level === 'custom' ? ' ms-btn-sel' : ''}`}
+              onClick={() => { setDraftCfg(customCfg); setCustomPickerOpen(o => !o); }}
+              aria-expanded={customPickerOpen}
+            >
+              Custom
+            </button>
           </div>
           <div className="ms-btn-grp">
             {(['system', 'light', 'dark'] as Theme[]).map(t => (
@@ -563,6 +653,26 @@ export default function Minesweeper() {
             ))}
           </div>
         </div>
+        {customPickerOpen && (
+          <div className="ms-custom-picker">
+            {pickerFields.map(({ key, label, min, max }) => (
+              <label key={key}>
+                {label}
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={min}
+                  max={max}
+                  value={draftCfg[key] || ''}
+                  onChange={e => { const v = +e.target.value; setDraftCfg(d => ({ ...d, [key]: v })); }}
+                  onBlur={() => setDraftCfg(clampCustom)}
+                />
+              </label>
+            ))}
+            <span className="ms-custom-density">{densityPct}% mines</span>
+            <button className="ms-btn ms-btn-sel" onClick={() => startCustom(validDraft)}>Start</button>
+          </div>
+        )}
         {/* Board holder — positioning context for the game-over overlay, so the
             overlay covers the minefield only and never the controls row. */}
         <div className="ms-board-holder">
@@ -621,6 +731,7 @@ export default function Minesweeper() {
           const diffLabel =
             level === 'easy' ? 'EASY' :
             level === 'medium' ? 'MED' :
+            level === 'custom' ? 'CUSTOM' :
             'HARD';
           return (
             <div
