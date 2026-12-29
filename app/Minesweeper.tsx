@@ -12,6 +12,12 @@ type Cell = {
   count: number;
 };
 
+type UndoEntry = {
+  board: Cell[][];
+  flags: number;
+  status: GameStatus;
+};
+
 const LEVELS = {
   easy:   { rows: 9,  cols: 9,  mines: 10 },
   medium: { rows: 16, cols: 16, mines: 40 },
@@ -198,6 +204,8 @@ export default function Minesweeper() {
   const [isDaily,     setIsDaily]     = useState(false);
   const [streak,      setStreak]      = useState(0);
   const [shareCopied, setShareCopied] = useState(false);
+  const [assisted,    setAssisted]    = useState(false);
+  const [undoCount,   setUndoCount]   = useState(0);
   const [cellSize,    setCellSize]    = useState(() => {
     if (typeof window === 'undefined') return 32;
     const { cols } = LEVELS.easy;
@@ -210,6 +218,7 @@ export default function Minesweeper() {
   const longPressed      = useRef(false);
   const elapsedRef       = useRef(0);
   const streakUpdatedRef = useRef(false);
+  const undoStackRef     = useRef<UndoEntry[]>([]);
 
   const { rows, cols, mines } = LEVELS[level];
 
@@ -294,11 +303,13 @@ export default function Minesweeper() {
 
   // ── Record win ─────────────────────────────────────────────────────────
 
-  const recordWin = useCallback((lv: LevelName) => {
+  const recordWin = useCallback((lv: LevelName, wasAssisted: boolean) => {
     const t = elapsedRef.current;
-    const isNew = saveBest(lv, t);
-    setIsNewBest(isNew);
-    if (isNew) setBestTimes(prev => ({ ...prev, [lv]: t }));
+    if (!wasAssisted) {
+      const isNew = saveBest(lv, t);
+      setIsNewBest(isNew);
+      if (isNew) setBestTimes(prev => ({ ...prev, [lv]: t }));
+    }
     track('game_win', { difficulty: lv, time_seconds: t, ts: Date.now() });
   }, []);
 
@@ -306,7 +317,7 @@ export default function Minesweeper() {
 
   useEffect(() => {
     if (status === 'idle') { streakUpdatedRef.current = false; return; }
-    if (status !== 'won' || !isDaily) return;
+    if (status !== 'won' || !isDaily || assisted) return;
     if (streakUpdatedRef.current) return;
     streakUpdatedRef.current = true;
     const todayISO = new Date().toISOString().slice(0, 10);
@@ -320,7 +331,7 @@ export default function Minesweeper() {
     localStorage.setItem('ms_daily_streak', String(newStreak));
     localStorage.setItem('ms_daily_last_played', todayISO);
     setStreak(newStreak);
-  }, [status, isDaily]);
+  }, [status, isDaily, assisted]);
 
   // ── Start daily challenge ──────────────────────────────────────────────
 
@@ -337,6 +348,9 @@ export default function Minesweeper() {
     setIsDaily(true);
     setIsNewBest(false);
     setShareCopied(false);
+    setAssisted(false);
+    undoStackRef.current = [];
+    setUndoCount(0);
     track('daily_start', { date: todayISO, ts: Date.now() });
   }, []);
 
@@ -360,9 +374,29 @@ export default function Minesweeper() {
 
   // ── Game logic ─────────────────────────────────────────────────────────
 
+  const pushUndo = useCallback((snapBoard: Cell[][], snapFlags: number, snapStatus: GameStatus) => {
+    const stack = undoStackRef.current;
+    stack.push({ board: snapBoard, flags: snapFlags, status: snapStatus });
+    if (stack.length > 20) stack.shift();
+    setUndoCount(stack.length);
+  }, []);
+
+  const doUndo = useCallback(() => {
+    const stack = undoStackRef.current;
+    if (stack.length === 0) return;
+    const last = stack.pop()!;
+    setUndoCount(stack.length);
+    setBoard(last.board);
+    setFlags(last.flags);
+    setStatus(last.status);
+    setAssisted(true);
+    track('undo_used', { ts: Date.now() });
+  }, []);
+
   const doFlag = useCallback((r: number, c: number) => {
+    if (board[r][c].revealed) return;
+    pushUndo(board, flags, status);
     setBoard(prev => {
-      if (prev[r][c].revealed) return prev;
       const b = prev.map(row => row.map(cl => ({ ...cl })));
       const cell = b[r][c];
       cell.flagged = !cell.flagged;
@@ -370,13 +404,14 @@ export default function Minesweeper() {
       if (soundOn) SFX.flag();
       return b;
     });
-  }, [soundOn]);
+  }, [board, flags, status, soundOn, pushUndo]);
 
   const handleCell = useCallback((r: number, c: number) => {
     if (status === 'won' || status === 'lost') return;
+    const cell0 = board[r][c];
+    if (cell0.flagged || cell0.revealed) return;
+    pushUndo(board, flags, status);
     setBoard(prev => {
-      const cell0 = prev[r][c];
-      if (cell0.flagged || cell0.revealed) return prev;
       const b = prev.map(row => row.map(cl => ({ ...cl })));
       if (b[r][c].mine) {
         b.forEach(row => row.forEach(cl => { if (cl.mine) cl.revealed = true; }));
@@ -390,13 +425,13 @@ export default function Minesweeper() {
       if (checkWin(b)) {
         setStatus('won');
         if (soundOn) SFX.win();
-        recordWin(level);
+        recordWin(level, assisted);
       } else {
         if (soundOn) SFX.reveal();
       }
       return b;
     });
-  }, [status, level, soundOn, recordWin]);
+  }, [status, level, soundOn, recordWin, board, flags, assisted, pushUndo]);
 
   const handleChord = useCallback((r: number, c: number) => {
     if (status === 'won' || status === 'lost') return;
@@ -409,6 +444,7 @@ export default function Minesweeper() {
         if (nr >= 0 && nr < rows && nc >= 0 && nc < cols && board[nr][nc].flagged) fc++;
       }
     if (fc !== cell0.count) return;
+    pushUndo(board, flags, status);
     const b = board.map(row => row.map(cl => ({ ...cl })));
     let hitMine = false;
     outer: for (let dr = -1; dr <= 1; dr++)
@@ -436,11 +472,11 @@ export default function Minesweeper() {
     if (checkWin(b)) {
       setStatus('won');
       if (soundOn) SFX.win();
-      recordWin(level);
+      recordWin(level, assisted);
     } else {
       if (soundOn) SFX.reveal();
     }
-  }, [board, status, rows, cols, level, soundOn, recordWin]);
+  }, [board, flags, status, rows, cols, level, soundOn, recordWin, assisted, pushUndo]);
 
   const reset = useCallback((lv: LevelName = level) => {
     if (touchTimerRef.current) { clearTimeout(touchTimerRef.current); touchTimerRef.current = null; }
@@ -452,8 +488,24 @@ export default function Minesweeper() {
     setLevel(lv);
     setIsNewBest(false);
     setShareCopied(false);
+    setAssisted(false);
+    undoStackRef.current = [];
+    setUndoCount(0);
     track('game_start', { difficulty: lv, ts: Date.now() });
   }, [level]);
+
+  // ── Keyboard: undo shortcut (z / Ctrl+Z) ───────────────────────────────
+
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'z' || e.key === 'Z') {
+        e.preventDefault();
+        doUndo();
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [doUndo]);
 
   // ── Touch: long-press to flag ──────────────────────────────────────────
 
@@ -506,6 +558,13 @@ export default function Minesweeper() {
           )}
         </div>
         <div className="ms-bar-actions">
+          <button
+            className="ms-btn ms-icon-btn"
+            onClick={doUndo}
+            disabled={undoCount === 0}
+            title="Undo (Z)"
+            aria-label="Undo last action"
+          >↩</button>
           <button
             className="ms-btn ms-daily-btn"
             onClick={startDaily}
@@ -657,6 +716,9 @@ export default function Minesweeper() {
                     <span className="ms-stat-tile-value">{accuracyPct}%</span>
                   </div>
                 </div>
+                {assisted && (
+                  <p className="ms-assisted-marker" data-qa-assisted="true">🛠 Assisted (undo used)</p>
+                )}
                 <div className="ms-overlay-share">
                   <button className="ms-btn ms-play-again" onClick={() => { reset(); setIsDaily(false); }}>
                     Play Again
