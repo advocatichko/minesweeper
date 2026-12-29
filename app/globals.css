@@ -221,6 +221,12 @@ body {
   filter: brightness(1.08);
 }
 
+.ms-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  filter: none;
+}
+
 .ms-icon-btn {
   font-size: 15px;
   padding: 3px 5px;
@@ -547,6 +553,14 @@ body {
   gap: 8px;
   width: 100%;
   justify-content: center;
+}
+
+/* ── Assisted (undo used) marker ───────────────────────────────────────── */
+.ms-assisted-marker {
+  margin: 2px 0 10px;
+  font-size: 11px;
+  opacity: 0.75;
+  text-align: center;
 }
 
 @media (max-width: 479px) {
