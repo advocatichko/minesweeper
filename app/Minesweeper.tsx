@@ -591,12 +591,12 @@ export default function Minesweeper() {
           <div className="ms-past-dailies-wrap" ref={pastDailiesRef}>
             <button
               className="ms-btn ms-icon-btn"
-              onClick={() => setArchivePopoverOpen(o => !o)}
+              onClick={() => setArchivePopoverOpen(o => (status === 'won' || status === 'lost' ? false : !o))}
               title="Past dailies"
               aria-label="Past dailies"
               aria-expanded={archivePopoverOpen}
             >🗓 Past</button>
-            {archivePopoverOpen && (
+            {archivePopoverOpen && status !== 'won' && status !== 'lost' && (
               <div className="ms-past-dailies-popover">
                 <div className="ms-past-dailies-list">
                   {lastNDates(7).map(date => (
