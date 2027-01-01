@@ -572,6 +572,53 @@ body {
   align-items: center;
 }
 
+/* ── Custom board picker — inline INSIDE .ms-controls-row, not a modal ───── */
+.ms-custom-picker {
+  flex: 0 0 100%;      /* own line inside the controls row, board stays visible */
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 0;
+  max-width: 320px;    /* never wider than 320px */
+  margin: 0 auto;
+  font-size: 12px;
+  line-height: 1.2; /* .ms-board-wrap sets 0 */
+}
+
+.ms-custom-picker label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.ms-custom-picker input[type=number] {
+  width: 48px;
+  min-height: 32px;
+  padding: 2px;
+  font: inherit;
+  font-size: 14px;
+  text-align: center;
+  color: var(--ms-text);
+  background: var(--ms-cell-open-bg);
+  border: 2px solid;
+  border-top-color: var(--ms-border-lo);
+  border-left-color: var(--ms-border-lo);
+  border-right-color: var(--ms-border-hi);
+  border-bottom-color: var(--ms-border-hi);
+}
+
+.ms-custom-picker .ms-btn {
+  min-height: 32px;
+}
+
+.ms-custom-density {
+  color: var(--ms-text-muted);
+  white-space: nowrap;
+}
+
 /* ── Board holder ─────────────────────────────────────────────────────────── */
 /* Positioning context for the game-over overlay. The overlay must cover the
    minefield only — never the controls row above it — so it lives inside a
