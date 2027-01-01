@@ -177,6 +177,26 @@ function saveBest(lv: LevelName, secs: number): boolean {
   return false;
 }
 
+// Last n daily dates, newest first, excluding today. UTC throughout, because
+// daily seeds are keyed by the UTC date (local arithmetic can skip a day on DST).
+function lastNDates(n: number): string[] {
+  const out: string[] = [];
+  const base = new Date();
+  for (let i = 1; i <= n; i++) {
+    const d = new Date(base);
+    d.setUTCDate(base.getUTCDate() - i);
+    out.push(d.toISOString().slice(0, 10));
+  }
+  return out;
+}
+
+function weekdayOf(dateISO: string): string {
+  return new Date(`${dateISO}T00:00:00Z`).toLocaleDateString('en-US', {
+    weekday: 'short',
+    timeZone: 'UTC',
+  });
+}
+
 // Number colours for light / dark backgrounds
 const LIGHT_NUMS = ['', '#1976d2', '#388e3c', '#d32f2f', '#7b1fa2', '#ff8f00', '#0097a7', '#424242', '#616161'];
 const DARK_NUMS  = ['', '#64b5f6', '#81c784', '#ef9a9a', '#ce93d8', '#ffb74d', '#4dd0e1', '#e0e0e0', '#9e9e9e'];
@@ -196,6 +216,9 @@ export default function Minesweeper() {
   const [bestTimes,   setBestTimes]   = useState<Partial<Record<LevelName, number>>>({});
   const [isNewBest,   setIsNewBest]   = useState(false);
   const [isDaily,     setIsDaily]     = useState(false);
+  // Date of the past daily being replayed as practice; null = normal game.
+  const [archiveDate, setArchiveDate] = useState<string | null>(null);
+  const [archivePopoverOpen, setArchivePopoverOpen] = useState(false);
   const [streak,      setStreak]      = useState(0);
   const [shareCopied, setShareCopied] = useState(false);
   const [cellSize,    setCellSize]    = useState(() => {
@@ -210,6 +233,7 @@ export default function Minesweeper() {
   const longPressed      = useRef(false);
   const elapsedRef       = useRef(0);
   const streakUpdatedRef = useRef(false);
+  const pastDailiesRef   = useRef<HTMLDivElement | null>(null);
 
   const { rows, cols, mines } = LEVELS[level];
 
@@ -296,11 +320,15 @@ export default function Minesweeper() {
 
   const recordWin = useCallback((lv: LevelName) => {
     const t = elapsedRef.current;
+    if (archiveDate) {
+      track('archive_end', { date: archiveDate, result: 'won', time_seconds: t, ts: Date.now() });
+      return;
+    }
     const isNew = saveBest(lv, t);
     setIsNewBest(isNew);
     if (isNew) setBestTimes(prev => ({ ...prev, [lv]: t }));
     track('game_win', { difficulty: lv, time_seconds: t, ts: Date.now() });
-  }, []);
+  }, [archiveDate]);
 
   // ── Daily streak ───────────────────────────────────────────────────────
 
@@ -335,10 +363,43 @@ export default function Minesweeper() {
     setFlags(0);
     setLevel('hard');
     setIsDaily(true);
+    setArchiveDate(null);
     setIsNewBest(false);
     setShareCopied(false);
     track('daily_start', { date: todayISO, ts: Date.now() });
   }, []);
+
+  // ── Past dailies (practice) ────────────────────────────────────────────
+
+  const startArchive = useCallback((date: string) => {
+    if (touchTimerRef.current) { clearTimeout(touchTimerRef.current); touchTimerRef.current = null; }
+    longPressed.current = false;
+    const { rows: r, cols: c, mines: m } = LEVELS.hard;
+    setBoard(createBoardSeeded(r, c, m, hashDate(date)));
+    setStatus('idle');
+    setFlags(0);
+    setLevel('hard');
+    setIsDaily(false);
+    setArchiveDate(date);
+    setIsNewBest(false);
+    setShareCopied(false);
+    setArchivePopoverOpen(false);
+    track('archive_start', { date, ts: Date.now() });
+  }, []);
+
+  useEffect(() => {
+    if (!archivePopoverOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (!pastDailiesRef.current?.contains(e.target as Node)) setArchivePopoverOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [archivePopoverOpen]);
+
+  // Never leave the popover sitting over the win/loss overlay.
+  useEffect(() => {
+    if (status === 'won' || status === 'lost') setArchivePopoverOpen(false);
+  }, [status]);
 
   // ── Share daily result ─────────────────────────────────────────────────
 
@@ -381,7 +442,11 @@ export default function Minesweeper() {
       if (b[r][c].mine) {
         b.forEach(row => row.forEach(cl => { if (cl.mine) cl.revealed = true; }));
         setStatus('lost');
-        track('game_lose', { difficulty: level, time_seconds: elapsedRef.current, ts: Date.now() });
+        if (archiveDate) {
+          track('archive_end', { date: archiveDate, result: 'lost', time_seconds: elapsedRef.current, ts: Date.now() });
+        } else {
+          track('game_lose', { difficulty: level, time_seconds: elapsedRef.current, ts: Date.now() });
+        }
         if (soundOn) SFX.lose();
         return b;
       }
@@ -396,7 +461,7 @@ export default function Minesweeper() {
       }
       return b;
     });
-  }, [status, level, soundOn, recordWin]);
+  }, [status, level, soundOn, recordWin, archiveDate]);
 
   const handleChord = useCallback((r: number, c: number) => {
     if (status === 'won' || status === 'lost') return;
@@ -423,7 +488,11 @@ export default function Minesweeper() {
       b.forEach(row => row.forEach(cl => { if (cl.mine) cl.revealed = true; }));
       setBoard(b);
       setStatus('lost');
-      track('game_lose', { difficulty: level, time_seconds: elapsedRef.current, ts: Date.now() });
+      if (archiveDate) {
+        track('archive_end', { date: archiveDate, result: 'lost', time_seconds: elapsedRef.current, ts: Date.now() });
+      } else {
+        track('game_lose', { difficulty: level, time_seconds: elapsedRef.current, ts: Date.now() });
+      }
       if (soundOn) SFX.lose();
       return;
     }
@@ -440,7 +509,7 @@ export default function Minesweeper() {
     } else {
       if (soundOn) SFX.reveal();
     }
-  }, [board, status, rows, cols, level, soundOn, recordWin]);
+  }, [board, status, rows, cols, level, soundOn, recordWin, archiveDate]);
 
   const reset = useCallback((lv: LevelName = level) => {
     if (touchTimerRef.current) { clearTimeout(touchTimerRef.current); touchTimerRef.current = null; }
@@ -450,6 +519,7 @@ export default function Minesweeper() {
     setStatus('idle');
     setFlags(0);
     setLevel(lv);
+    setArchiveDate(null);
     setIsNewBest(false);
     setShareCopied(false);
     track('game_start', { difficulty: lv, ts: Date.now() });
@@ -504,6 +574,9 @@ export default function Minesweeper() {
           {isDaily && streak > 0 && (
             <span className="ms-stat ms-stat-daily" title="Daily streak">🔥 {streak}</span>
           )}
+          {archiveDate && (
+            <span className="ms-stat ms-stat-archive" title="Past daily, practice only">{`practice - ${archiveDate}`}</span>
+          )}
         </div>
         <div className="ms-bar-actions">
           <button
@@ -515,6 +588,27 @@ export default function Minesweeper() {
             <span>📅</span>
             <span className="ms-daily-label">Daily</span>
           </button>
+          <div className="ms-past-dailies-wrap" ref={pastDailiesRef}>
+            <button
+              className="ms-btn ms-icon-btn"
+              onClick={() => setArchivePopoverOpen(o => (status === 'won' || status === 'lost' ? false : !o))}
+              title="Past dailies"
+              aria-label="Past dailies"
+              aria-expanded={archivePopoverOpen}
+            >🗓 Past</button>
+            {archivePopoverOpen && status !== 'won' && status !== 'lost' && (
+              <div className="ms-past-dailies-popover">
+                <div className="ms-past-dailies-list">
+                  {lastNDates(7).map(date => (
+                    <button key={date} className="ms-past-dailies-row" onClick={() => startArchive(date)}>
+                      <span>{date}</span>
+                      <span>{weekdayOf(date)}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
           <button
             className="ms-btn ms-icon-btn"
             onClick={() => reset()}
