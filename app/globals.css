@@ -572,15 +572,16 @@ body {
   align-items: center;
 }
 
-/* ── Custom board picker — static row under the controls, not a modal ─────── */
+/* ── Custom board picker — inline INSIDE .ms-controls-row, not a modal ───── */
 .ms-custom-picker {
+  flex: 0 0 100%;      /* own line inside the controls row, board stays visible */
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   align-items: center;
   justify-content: center;
   padding: 4px 0;
-  max-width: 320px;
+  max-width: 320px;    /* never wider than 320px */
   margin: 0 auto;
   font-size: 12px;
   line-height: 1.2; /* .ms-board-wrap sets 0 */

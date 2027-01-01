@@ -652,27 +652,30 @@ export default function Minesweeper() {
               </button>
             ))}
           </div>
+          {/* Custom board picker — rendered INSIDE the controls row (never a
+              full-screen modal). It takes its own line within the same flex
+              row, so the minefield stays visible behind it. */}
+          {customPickerOpen && (
+            <div className="ms-custom-picker">
+              {pickerFields.map(({ key, label, min, max }) => (
+                <label key={key}>
+                  {label}
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={min}
+                    max={max}
+                    value={draftCfg[key] || ''}
+                    onChange={e => { const v = +e.target.value; setDraftCfg(d => ({ ...d, [key]: v })); }}
+                    onBlur={() => setDraftCfg(clampCustom)}
+                  />
+                </label>
+              ))}
+              <span className="ms-custom-density">{densityPct}% mines</span>
+              <button className="ms-btn ms-btn-sel" onClick={() => startCustom(validDraft)}>Start</button>
+            </div>
+          )}
         </div>
-        {customPickerOpen && (
-          <div className="ms-custom-picker">
-            {pickerFields.map(({ key, label, min, max }) => (
-              <label key={key}>
-                {label}
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min={min}
-                  max={max}
-                  value={draftCfg[key] || ''}
-                  onChange={e => { const v = +e.target.value; setDraftCfg(d => ({ ...d, [key]: v })); }}
-                  onBlur={() => setDraftCfg(clampCustom)}
-                />
-              </label>
-            ))}
-            <span className="ms-custom-density">{densityPct}% mines</span>
-            <button className="ms-btn ms-btn-sel" onClick={() => startCustom(validDraft)}>Start</button>
-          </div>
-        )}
         {/* Board holder — positioning context for the game-over overlay, so the
             overlay covers the minefield only and never the controls row. */}
         <div className="ms-board-holder">
